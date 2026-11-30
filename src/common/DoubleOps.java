@@ -8,6 +8,13 @@ public final class DoubleOps extends MatrixOps<double[]> {
     public double get(MatrixView<double[]> v, int i, int j) { return v.data[v.checkedIdx(i, j)]; }
     public void set(MatrixView<double[]> v, int i, int j, double value) { v.data[v.checkedIdx(i, j)] = value; }
 
+    // macierz na istniejącej tablicy (bez kopiowania), dane wierszami
+    public Matrix<double[]> wrap(double[] data, int rows, int cols) {
+        if (data.length != rows * cols)
+            throw new IllegalArgumentException("Tablica nie pasuje do wymiarów " + rows + "x" + cols);
+        return new Matrix<>(data, rows, cols);
+    }
+
     public Matrix<double[]> random(int rows, int cols, double min, double max, Random rnd) {
         Matrix<double[]> m = newMatrix(rows, cols);
         MatrixView<double[]> v = m.view();
@@ -136,6 +143,81 @@ public final class DoubleOps extends MatrixOps<double[]> {
                 b.data[base + j] = s / u.data[u.idx(j, j)];
             }
         }
+    }
+
+    private static final double SVD_EPS = 1e-12;
+    private static final int SVD_MAX_SWEEPS = 60;
+
+    // Jednostronna metoda Jacobiego (Hestenesa). Obracamy pary kolumn, aż wszystkie są do siebie
+    // prostopadłe: wtedy normy kolumn to wartości osobliwe, znormalizowane kolumny to U,
+    // a złożenie wszystkich obrotów to V. Dla szerokiej a liczymy SVD a^T i zamieniamy U z V.
+    @Override
+    protected SvdWork svdImpl(MatrixView<double[]> a, MatrixView<double[]> u, MatrixView<double[]> s, MatrixView<double[]> v) {
+        boolean tall = a.rows >= a.cols;
+        int n = Math.min(a.rows, a.cols), m = Math.max(a.rows, a.cols);
+        double[][] w = new double[n][m];  // kopia robocza: n kolumn a (albo a^T), każda w osobnej tablicy
+        for (int i = 0; i < a.rows; i++)
+            for (int j = 0; j < a.cols; j++) {
+                double x = a.data[a.idx(i, j)];
+                if (tall) w[j][i] = x;
+                else w[i][j] = x;
+            }
+        double[][] q = new double[n][n];  // złożone obroty, startuje jako I
+        for (int k = 0; k < n; k++) q[k][k] = 1;
+
+        int sweeps = 0;
+        long rotations = 0;
+        boolean rotated = true;
+        while (rotated && sweeps < SVD_MAX_SWEEPS) {
+            rotated = false;
+            sweeps++;
+            for (int p = 0; p < n - 1; p++)
+                for (int k = p + 1; k < n; k++) {
+                    double alpha = dot(w[p], w[p]), beta = dot(w[k], w[k]), gamma = dot(w[p], w[k]);
+                    if (Math.abs(gamma) <= SVD_EPS * Math.sqrt(alpha * beta)) continue;
+                    rotated = true;
+                    rotations++;
+                    // kąt obrotu, który zeruje iloczyn skalarny kolumn p i k
+                    double zeta = (beta - alpha) / (2 * gamma);
+                    double t = (zeta >= 0 ? 1 : -1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+                    double c = 1 / Math.sqrt(1 + t * t), sn = c * t;
+                    rotate(w[p], w[k], c, sn);
+                    rotate(q[p], q[k], c, sn);
+                }
+        }
+
+        double[] norm = new double[n];
+        Integer[] order = new Integer[n];
+        for (int k = 0; k < n; k++) {
+            norm[k] = Math.sqrt(dot(w[k], w[k]));
+            order[k] = k;
+        }
+        Arrays.sort(order, (x, y) -> Double.compare(norm[y], norm[x]));
+        for (int k = 0; k < n; k++) {
+            int o = order[k];
+            s.data[s.idx(0, k)] = norm[o];
+            double inv = norm[o] > 0 ? 1 / norm[o] : 0;
+            // a^T = W S Q^T  =>  a = Q S W^T
+            double[] left = tall ? w[o] : q[o], right = tall ? q[o] : w[o];
+            double leftScale = tall ? inv : 1, rightScale = tall ? 1 : inv;
+            for (int i = 0; i < a.rows; i++) u.data[u.idx(i, k)] = left[i] * leftScale;
+            for (int j = 0; j < a.cols; j++) v.data[v.idx(j, k)] = right[j] * rightScale;
+        }
+        return new SvdWork(sweeps, rotations);
+    }
+
+    private static void rotate(double[] x, double[] y, double c, double s) {
+        for (int i = 0; i < x.length; i++) {
+            double xi = x[i], yi = y[i];
+            x[i] = c * xi - s * yi;
+            y[i] = s * xi + c * yi;
+        }
+    }
+
+    private static double dot(double[] x, double[] y) {
+        double sum = 0;
+        for (int i = 0; i < x.length; i++) sum += x[i] * y[i];
+        return sum;
     }
 
     @Override

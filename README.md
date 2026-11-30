@@ -11,7 +11,7 @@ This is a university course project (*Algorytmy macierzowe*, AGH University of K
 |---|------|------|--------|--------|
 | 1 | Matrix multiplication: Binet, Strassen, Laderman | `src/multiplication` | [sprawozdanie_1.pdf](sprawozdania/sprawozdanie_1/sprawozdanie_1.pdf) | Done |
 | 2 | Block LU factorization and matrix inversion | `src/factorization`, `src/inversion` | [sprawozdanie_2.pdf](sprawozdania/sprawozdanie_2/sprawozdanie_2.pdf) | Done |
-| 3 | Next task from the course | - | - | Planned |
+| 3 | Hierarchical matrix compression of a bitmap (HSV, own SVD) | `src/compression` | - | In progress |
 | 4 | Next task from the course | - | - | Planned |
 
 The reports are in Polish.
@@ -65,7 +65,7 @@ test_data/         Benchmark output (CSV files)
 You need JDK 25 or newer. The project has no build tool.
 
 ```bash
-javac -d out src/common/*.java src/multiplication/*.java src/factorization/*.java src/inversion/*.java
+javac -d out src/common/*.java src/multiplication/*.java src/factorization/*.java src/inversion/*.java src/compression/*.java
 ```
 
 Each task has a `Main` class with the same modes:
@@ -80,6 +80,19 @@ Each task has a `Main` class with the same modes:
 java -cp out multiplication.Main 0
 java -cp out factorization.Main 1
 java -cp out inversion.Main 0
+```
+
+Task 3 (`compression.Main`) has its own modes. It writes images and CSV files to `test_data/compression/`.
+
+| Mode | What it does |
+|------|--------------|
+| `0` (default) | Check the SVD and the compression tree |
+| `1 <image>` | Make all report images: original, H, S, V, singular values, 6 parameter sets from the task |
+| `2 <image> <r> <δH> <δS> <δV>` | Compress with your own parameters, a separate δ for each channel |
+
+```bash
+java -cp out compression.Main 1 photo.jpg
+python utils/plot_singular_values.py
 ```
 
 The Python scripts in `utils/` need Python 3 and `matplotlib`.

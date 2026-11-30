@@ -102,7 +102,28 @@ public abstract class MatrixOps<A> {
         adds.add(t);
     }
 
+    // a = U * diag(s) * V^T (a bez zmian), k = min(a.rows, a.cols)
+    // u: a.rows x k, kolumny to lewe wektory osobliwe
+    // s: 1 x k, wartości osobliwe malejąco
+    // v: a.cols x k, kolumny to prawe wektory osobliwe
+    public final void svd(MatrixView<A> a, MatrixView<A> u, MatrixView<A> s, MatrixView<A> v) {
+        int k = Math.min(a.rows, a.cols);
+        if (u.rows != a.rows || u.cols != k || s.rows != 1 || s.cols != k || v.rows != a.cols || v.cols != k)
+            throw new IllegalArgumentException("Niezgodne wymiary macierzy");
+        SvdWork work = svdImpl(a, u, s, v);
+        long m = Math.max(a.rows, a.cols);
+        long pairs = (long) work.sweeps() * k * (k - 1) / 2;
+        // para kolumn: 3 iloczyny skalarne długości m; obrót: 2 kolumny długości m i 2 długości k;
+        // na końcu normy kolumn i normalizacja
+        muls.add(pairs * 3 * m + work.rotations() * 4 * (m + k) + 2 * k * m);
+        adds.add(pairs * 3 * (m - 1) + work.rotations() * 2 * (m + k) + k * (m - 1));
+    }
+
+    // ile przebiegów po wszystkich parach kolumn i ile obrotów wykonało SVD (do liczników)
+    protected record SvdWork(int sweeps, long rotations) {}
+
     protected abstract A alloc(int n);
+    protected abstract SvdWork svdImpl(MatrixView<A> a, MatrixView<A> u, MatrixView<A> s, MatrixView<A> v);
     protected abstract void copyImpl(MatrixView<A> a, MatrixView<A> c);
     protected abstract void luInPlaceImpl(MatrixView<A> a);
     protected abstract void solveUnitLowerImpl(MatrixView<A> l, MatrixView<A> b);
