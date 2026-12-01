@@ -193,7 +193,7 @@ public final class DoubleOps extends MatrixOps<double[]> {
             order[k] = k;
         }
         Arrays.sort(order, (x, y) -> Double.compare(norm[y], norm[x]));
-        for (int k = 0; k < n; k++) {
+        for (int k = 0; k < s.cols; k++) {  // obcięte SVD: tylko s.cols największych
             int o = order[k];
             s.data[s.idx(0, k)] = norm[o];
             double inv = norm[o] > 0 ? 1 / norm[o] : 0;
@@ -204,6 +204,108 @@ public final class DoubleOps extends MatrixOps<double[]> {
             for (int j = 0; j < a.cols; j++) v.data[v.idx(j, k)] = right[j] * rightScale;
         }
         return new SvdWork(sweeps, rotations);
+    }
+
+    // Losowe obcięte SVD (Halko, Martinsson, Tropp 2011): t = s.cols największych trójek osobliwych a.
+    //   1. Y = A * Omega, Omega losowa n x l (l = t + oversample): kolumny Y leżą prawie w obrazie
+    //      t największych kierunków A. Q = ortonormalna baza Y (m x l).
+    //   2. powerIters razy Q = orth(A * orth(A^T * Q)): mnożenie przez A A^T podnosi sigma do kwadratu,
+    //      więc małe wartości osobliwe słabną i baza jest dokładniejsza.
+    //   3. B = Q^T A (l x n), pełne SVD małej B Jacobim: B = U_B S V^T, a stąd A ≈ (Q U_B) S V^T.
+    // Pamięć O((m + n) * l) zamiast O(m * n), czas O(m * n * l) zamiast O(m * n * min(m, n)).
+    // Gdy l nie jest dużo mniejsze od min(m, n), losowanie nic nie daje: liczymy dokładnie Jacobim.
+    public void randomizedSvd(MatrixView<double[]> a, MatrixView<double[]> u, MatrixView<double[]> s, MatrixView<double[]> v,
+                              int oversample, int powerIters, Random rnd) {
+        int m = a.rows, n = a.cols, t = s.cols, l = Math.min(t + oversample, Math.min(m, n));
+        if (2 * l > Math.min(m, n)) {
+            svd(a, u, s, v);
+            return;
+        }
+        if (u.rows != m || u.cols != t || s.rows != 1 || v.rows != n || v.cols != t)
+            throw new IllegalArgumentException("Niezgodne wymiary macierzy");
+
+        double[] omega = new double[n * l];
+        for (int i = 0; i < omega.length; i++) omega[i] = rnd.nextGaussian();
+        double[] q = new double[m * l];
+        multiplyA(a, omega, l, q);
+        orthonormalize(q, m, l);
+        double[] z = new double[n * l];
+        for (int it = 0; it < powerIters; it++) {
+            multiplyAt(a, q, l, z);
+            orthonormalize(z, n, l);
+            multiplyA(a, z, l, q);
+            orthonormalize(q, m, l);
+        }
+
+        // B^T = A^T Q (n x l) w miejscu z (z ma dokładnie n x l, a po pętli nie jest potrzebne)
+        multiplyAt(a, q, l, z);
+        // SVD B^T = V S U_B^T: Jacobi dla wysokiej B^T działa na l kolumnach długości n
+        var vb = newMatrix(n, l).view();
+        var sb = newMatrix(1, l).view();
+        var ub = newMatrix(l, l).view();
+        svd(wrap(z, n, l).view(), vb, sb, ub);
+
+        // U = Q * U_B (tylko t kolumn), s i V = pierwsze t
+        for (int i = 0; i < m; i++)
+            for (int c = 0; c < t; c++) {
+                double sum = 0;
+                for (int r = 0; r < l; r++) sum += q[i * l + r] * ub.data[r * l + c];
+                u.data[u.idx(i, c)] = sum;
+            }
+        muls.add((long) m * l * t);
+        adds.add((long) m * (l - 1) * t);
+        for (int c = 0; c < t; c++) {
+            s.data[s.idx(0, c)] = sb.data[c];
+            for (int j = 0; j < n; j++) v.data[v.idx(j, c)] = vb.data[j * l + c];
+        }
+    }
+
+    // out (a.rows x l) = a * x, x: a.cols x l, wierszami
+    private void multiplyA(MatrixView<double[]> a, double[] x, int l, double[] out) {
+        Arrays.fill(out, 0.0);
+        for (int i = 0; i < a.rows; i++)
+            for (int p = 0; p < a.cols; p++) {
+                double aip = a.data[a.idx(i, p)];
+                for (int c = 0; c < l; c++) out[i * l + c] += aip * x[p * l + c];
+            }
+        long ops = (long) a.rows * a.cols * l;
+        muls.add(ops);
+        adds.add(ops);
+    }
+
+    // out (a.cols x l) = a^T * x, x: a.rows x l, wierszami
+    private void multiplyAt(MatrixView<double[]> a, double[] x, int l, double[] out) {
+        Arrays.fill(out, 0, a.cols * l, 0.0);
+        for (int i = 0; i < a.rows; i++)
+            for (int p = 0; p < a.cols; p++) {
+                double aip = a.data[a.idx(i, p)];
+                for (int c = 0; c < l; c++) out[p * l + c] += aip * x[i * l + c];
+            }
+        long ops = (long) a.rows * a.cols * l;
+        muls.add(ops);
+        adds.add(ops);
+    }
+
+    // zmodyfikowany Gram-Schmidt na kolumnach x (rows x cols, wierszami), dwa przebiegi dla stabilności.
+    // Kolumna zależna od poprzednich (zostało < 1e-10 jej normy) staje się zerowa.
+    private void orthonormalize(double[] x, int rows, int cols) {
+        for (int c = 0; c < cols; c++) {
+            double before = 0;
+            for (int i = 0; i < rows; i++) before += x[i * cols + c] * x[i * cols + c];
+            for (int pass = 0; pass < 2; pass++)
+                for (int p = 0; p < c; p++) {
+                    double d = 0;
+                    for (int i = 0; i < rows; i++) d += x[i * cols + p] * x[i * cols + c];
+                    for (int i = 0; i < rows; i++) x[i * cols + c] -= d * x[i * cols + p];
+                }
+            double norm = 0;
+            for (int i = 0; i < rows; i++) norm += x[i * cols + c] * x[i * cols + c];
+            double inv = norm > 1e-20 * before && norm > 0 ? 1 / Math.sqrt(norm) : 0;
+            for (int i = 0; i < rows; i++) x[i * cols + c] *= inv;
+        }
+        long ops = (long) rows * cols * (2L * cols + 2);  // ~2 przebiegi * c rzutów * 2 pętle + normy
+        muls.add(ops);
+        adds.add(ops);
     }
 
     private static void rotate(double[] x, double[] y, double c, double s) {

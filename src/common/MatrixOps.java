@@ -102,13 +102,15 @@ public abstract class MatrixOps<A> {
         adds.add(t);
     }
 
-    // a = U * diag(s) * V^T (a bez zmian), k = min(a.rows, a.cols)
-    // u: a.rows x k, kolumny to lewe wektory osobliwe
-    // s: 1 x k, wartości osobliwe malejąco
-    // v: a.cols x k, kolumny to prawe wektory osobliwe
+    // a = U * diag(s) * V^T (a bez zmian), pełne SVD dla t = min(a.rows, a.cols)
+    // u: a.rows x t, kolumny to lewe wektory osobliwe
+    // s: 1 x t, wartości osobliwe malejąco
+    // v: a.cols x t, kolumny to prawe wektory osobliwe
+    // Węższe u, s, v (t < min) = obcięte SVD: tylko t największych trójek. Liczy się tyle samo,
+    // ale wynik zajmuje mniej pamięci.
     public final void svd(MatrixView<A> a, MatrixView<A> u, MatrixView<A> s, MatrixView<A> v) {
-        int k = Math.min(a.rows, a.cols);
-        if (u.rows != a.rows || u.cols != k || s.rows != 1 || s.cols != k || v.rows != a.cols || v.cols != k)
+        int k = Math.min(a.rows, a.cols), t = s.cols;
+        if (t > k || u.rows != a.rows || u.cols != t || s.rows != 1 || v.rows != a.cols || v.cols != t)
             throw new IllegalArgumentException("Niezgodne wymiary macierzy");
         SvdWork work = svdImpl(a, u, s, v);
         long m = Math.max(a.rows, a.cols);

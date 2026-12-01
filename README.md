@@ -11,7 +11,7 @@ This is a university course project (*Algorytmy macierzowe*, AGH University of K
 |---|------|------|--------|--------|
 | 1 | Matrix multiplication: Binet, Strassen, Laderman | `src/multiplication` | [sprawozdanie_1.pdf](sprawozdania/sprawozdanie_1/sprawozdanie_1.pdf) | Done |
 | 2 | Block LU factorization and matrix inversion | `src/factorization`, `src/inversion` | [sprawozdanie_2.pdf](sprawozdania/sprawozdanie_2/sprawozdanie_2.pdf) | Done |
-| 3 | Hierarchical matrix compression of a bitmap (HSV, own SVD) | `src/compression` | - | In progress |
+| 3 | Hierarchical matrix compression of a bitmap (HSV or RGB, own SVD) | `src/compression` | - | In progress |
 | 4 | Next task from the course | - | - | Planned |
 
 The reports are in Polish.
@@ -31,6 +31,13 @@ The recursion stops at a size limit called `leaf`. Below this size, a simple loo
 - **Operation counters.** The code counts every addition and multiplication, so you can compare algorithms
   by operation count and not only by time.
 - **No block copies.** A `MatrixView` points into one flat array. A block is a view, not a copy.
+- **Compression tree.** A block becomes a leaf `U * DV` when its singular value σ_{r+1} is below δ.
+  Otherwise the block is split into children. The split can be fixed (`2x2`, `3x3`, `1x2`, ...)
+  or chosen in each node from a list of splits, with a full search (`EXACT`) or a one-level look-ahead (`GREEDY`).
+- **Truncated SVD.** Leaves use a randomized SVD that finds only r+1 singular values.
+  It needs O((m + n) r) memory, not O(m n). A full one-sided Jacobi SVD is still available for comparison.
+  The tree is built in parallel: the children of blocks of 64 x 64 and more are `ForkJoinPool` tasks.
+  The random seed of each block comes from its position, so the parallel tree is the same as the single-thread tree.
 
 ## Selected results
 
@@ -86,13 +93,37 @@ Task 3 (`compression.Main`) has its own modes. It writes images and CSV files to
 
 | Mode | What it does |
 |------|--------------|
-| `0` (default) | Check the SVD and the compression tree |
-| `1 <image>` | Make all report images: original, H, S, V, singular values, 6 parameter sets from the task |
-| `2 <image> <r> <δH> <δS> <δV>` | Compress with your own parameters, a separate δ for each channel |
+| `0` (default) | Check the SVD, the compression tree and the color conversion |
+| `1 <image> [options]` | Make all report images: original, channels, singular values, 6 parameter sets from the task |
+| `2 <image> <r> <δ1> <δ2> <δ3> [options]` | Compress with your own parameters, a separate δ for each channel |
+| `3 <image> [grid]` | Compare HSV and RGB, splits, search modes and SVD methods. Writes only a CSV file |
+
+Options have the form `key=value`:
+
+| Option | Values | Default |
+|--------|--------|---------|
+| `color` | `hsv`, `rgb` | `hsv` |
+| `splits` | a list of splits, for example `2x2` or `2x2,3x3` or `1x2,2x1` | `2x2` |
+| `search` | `exact` (smallest tree, slow for many levels), `greedy` (look one level ahead) | `exact` |
+| `svd` | `random` (truncated, fast), `jacobi` (full, exact) | `random` |
+| `mem` | `1` (dense leaf when it is smaller than the low-rank leaf), `0` (as in the lecture) | `1` (mode 2 only) |
+| `threads` | number of threads, `1` = one thread | number of logical processors |
+
+Mode 1 writes to `test_data/compression/<color>_<splits>_<svd>/`. The leaves store `float` values.
+The CSV files give the size as a count of numbers (`ratio`, as in the lecture) and in bytes
+(`byte_ratio`, compared with 1 byte for each pixel and channel), and the error as RMSE and PSNR.
+
+Mode 3 runs every combination of a grid. Each `key=value` option narrows one axis of the grid.
+Lists use commas, and split sets use semicolons:
+`sets` (for example `2x2;1x2,2x1`), `search`, `svd`, `color`, `k` (δ = σ_k of the whole channel), `r`, `mem`, `out` (CSV file name).
+The default grid is the task configuration (k = 512, 256, 1) with all methods.
 
 ```bash
-java -cp out compression.Main 1 photo.jpg
-python utils/plot_singular_values.py
+java -cp out compression.Main 1 photo.jpg color=rgb
+java -cp out compression.Main 3 photo.jpg "sets=2x2;1x2,2x1;2x2,3x3" search=greedy svd=random k=64,256 mem=1 out=greedy.csv
+python utils/plot_compare.py test_data/compression/greedy.csv "2x2;1x2+2x1;2x2+3x3"
+java -cp out compression.Main 2 photo.jpg 4 300 180 90 splits=1x2,2x1 search=greedy
+python utils/plot_singular_values.py test_data/compression/rgb_2x2_random/singular_values.csv
 ```
 
 The Python scripts in `utils/` need Python 3 and `matplotlib`.
