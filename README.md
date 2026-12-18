@@ -12,7 +12,7 @@ This is a university course project (*Algorytmy macierzowe*, AGH University of K
 | 1 | Matrix multiplication: Binet, Strassen, Laderman | `src/multiplication` | [sprawozdanie_1.pdf](sprawozdania/sprawozdanie_1/sprawozdanie_1.pdf) | Done |
 | 2 | Block LU factorization and matrix inversion | `src/factorization`, `src/inversion` | [sprawozdanie_2.pdf](sprawozdania/sprawozdanie_2/sprawozdanie_2.pdf) | Done |
 | 3 | Hierarchical matrix compression of a bitmap (HSV or RGB, own SVD) | `src/compression` | - | In progress |
-| 4 | Next task from the course | - | - | Planned |
+| 4 | Hierarchical matrix of a 3D grid: matrix-vector and matrix-matrix products | `src/compression` (`GridMain`, `HArithmetic`) | [sprawozdanie_4.pdf](sprawozdania/sprawozdanie_4/sprawozdanie_4.pdf) | Done |
 
 The reports are in Polish.
 
@@ -38,6 +38,8 @@ The recursion stops at a size limit called `leaf`. Below this size, a simple loo
   It needs O((m + n) r) memory, not O(m n). A full one-sided Jacobi SVD is still available for comparison.
   The tree is built in parallel: the children of blocks of 64 x 64 and more are `ForkJoinPool` tasks.
   The random seed of each block comes from its position, so the parallel tree is the same as the single-thread tree.
+- **Arithmetic on trees.** `HArithmetic` multiplies a compressed matrix by a vector, and adds and multiplies two compressed matrices,
+  without decompression. The result is a tree with the same `r`, δ and `mem`. Both trees must use the same fixed split (`p x p`).
 
 ## Selected results
 
@@ -124,6 +126,20 @@ java -cp out compression.Main 3 photo.jpg "sets=2x2;1x2,2x1;2x2,3x3" search=gree
 python utils/plot_compare.py test_data/compression/greedy.csv "2x2;1x2+2x1;2x2+3x3"
 java -cp out compression.Main 2 photo.jpg 4 300 180 90 splits=1x2,2x1 search=greedy
 python utils/plot_singular_values.py test_data/compression/rgb_2x2_random/singular_values.csv
+```
+
+Task 4 has its own main class, `compression.GridMain`. It writes images and `results.csv` to `test_data/grid/`.
+
+| Mode | What it does |
+|------|--------------|
+| `0` (default) | Check the grid matrix and the arithmetic against dense matrices |
+| `1 [k]` | Compress the matrix of a 2^k x 2^k x 2^k grid for 2, 3, ..., k (default 4), multiply it by a vector and by itself |
+
+For k = 5 the dense matrix needs 8 GB, so give Java a larger heap:
+
+```bash
+java -Xmx20g -cp out compression.GridMain 1 5
+python utils/plot_grid.py test_data/grid/results.csv
 ```
 
 The Python scripts in `utils/` need Python 3 and `matplotlib`.

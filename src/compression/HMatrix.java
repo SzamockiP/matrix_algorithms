@@ -77,6 +77,13 @@ public final class HMatrix {
         public Params(int maxRank, double delta, boolean saveMemory) {
             this(maxRank, delta, saveMemory, List.of(new Split(2, 2)), Svd.RANDOM);
         }
+
+        // sigma < delta z tolerancją względną: delta to zwykle sigma_k całej macierzy policzone innym SVD
+        // (pełny Jacobi), a losowe SVD daje tę samą wartość z błędem ~1e-14. Bez tolerancji
+        // dla delta = sigma_1 korzeń wychodził zerowy zamiast rzędu 1.
+        boolean below(double sigma) {
+            return sigma < delta * (1 - SIGMA_TOL);
+        }
     }
 
     // EXACT: pełne przeszukiwanie z przycinaniem, najmniej liczb w całym poddrzewie; czas rośnie
@@ -88,7 +95,8 @@ public final class HMatrix {
 
     public final int rows, cols;
     public final long svdCalls;  // ile SVD policzyło budowanie (koszt szukania podziału)
-    private final Node root;
+    final Params params;         // te same r i delta obowiązują w wynikach działań na drzewach
+    final Node root;
 
     sealed interface Node permits Internal, LowRank, Dense, Zero {}
 
@@ -109,9 +117,10 @@ public final class HMatrix {
     // liść zerowy: blok z samych zer albo wszystkie wartości osobliwe < delta. Jeden wspólny obiekt.
     enum Zero implements Node { INSTANCE }
 
-    private HMatrix(int rows, int cols, long svdCalls, Node root) {
+    HMatrix(int rows, int cols, Params params, long svdCalls, Node root) {
         this.rows = rows;
         this.cols = cols;
+        this.params = params;
         this.svdCalls = svdCalls;
         this.root = root;
     }
@@ -130,7 +139,7 @@ public final class HMatrix {
                 : pool.invoke(ForkJoinTask.adapt(() -> b.build(root, Long.MAX_VALUE)));
         // build zwraca null tylko po przekroczeniu budżetu, a korzeń ma budżet bez ograniczeń
         Objects.requireNonNull(built, "korzeń bez drzewa");
-        return new HMatrix(a.rows(), a.cols(), b.svdCalls.sum(), built.node);
+        return new HMatrix(a.rows(), a.cols(), params, b.svdCalls.sum(), built.node);
     }
 
     public static HMatrix create(DoubleOps ops, MatrixView<double[]> a, int maxRank, double delta, boolean saveMemory) {
@@ -319,11 +328,11 @@ public final class HMatrix {
             else ops.svd(a, u.view(), s.view(), v.view());
 
             // warunek dopuszczalności; blok o boku <= r jest zawsze dopuszczalny (sigma_{r+1} = 0)
-            if (r < n && !below(ops.get(s.view(), 0, r))) return null;
+            if (r < n && !p.below(ops.get(s.view(), 0, r))) return null;
             int k = 0;
             while (k < Math.min(r, n)) {
                 double sigma = ops.get(s.view(), 0, k);
-                if (sigma <= 0 || below(sigma)) break;
+                if (sigma <= 0 || p.below(sigma)) break;
                 k++;
             }
             if (p.saveMemory() && (long) k * (rows + cols) >= (long) rows * cols) return dense(a);
@@ -340,13 +349,6 @@ public final class HMatrix {
             }
             ops.muls.add((long) k * cols);
             return new Built(new LowRank(uk, dv), (long) k * (rows + cols));
-        }
-
-        // sigma < delta z tolerancją względną: delta to zwykle sigma_k całej macierzy policzone innym SVD
-        // (pełny Jacobi), a losowe SVD daje tę samą wartość z błędem ~1e-14. Bez tolerancji
-        // dla delta = sigma_1 korzeń wychodził zerowy zamiast rzędu 1.
-        private boolean below(double sigma) {
-            return sigma < p.delta() * (1 - SIGMA_TOL);
         }
 
         // "if block consist of zeros" z wykładu: tanie sprawdzenie przed SVD (np. czarne tło)
